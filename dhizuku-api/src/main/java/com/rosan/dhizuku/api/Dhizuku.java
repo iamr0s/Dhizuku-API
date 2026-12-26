@@ -1,6 +1,8 @@
 package com.rosan.dhizuku.api;
 
 import android.annotation.SuppressLint;
+import android.annotation.TargetApi;
+
 import android.app.ActivityThread;
 import android.app.admin.DevicePolicyManager;
 import android.content.ActivityNotFoundException;
@@ -11,6 +13,8 @@ import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.app.admin.SecurityLog;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
@@ -23,9 +27,21 @@ import com.rosan.dhizuku.aidl.IDhizuku;
 import com.rosan.dhizuku.shared.DhizukuVariables;
 
 import java.io.File;
+import java.util.Collections;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+/**
+ * Entry point of the Dhizuku client API.
+ * <p>
+ * Call {@link #init(android.content.Context)} first, then request the permission
+ * and use the privileged APIs.
+ */
 public class Dhizuku {
 
     private static final String TAG = "Dhizuku";
@@ -44,11 +60,24 @@ public class Dhizuku {
 
     private static volatile int mServerVersion = -1;
 
+    /**
+     * Get the device/profile owner component of the Dhizuku server.
+     */
+    public static ComponentName getDhizukuComponent(Context context) {
+        return getOwnerComponent(context);
+    }
+
+    /**
+     * Get the device/profile owner component of the Dhizuku server.
+     */
     public static ComponentName getOwnerComponent(Context context) {
         DevicePolicyManager manager = (DevicePolicyManager) context.getSystemService(Context.DEVICE_POLICY_SERVICE);
         return getOwnerComponent(manager);
     }
 
+    /**
+     * Get the device/profile owner component of the Dhizuku server.
+     */
     public static ComponentName getOwnerComponent(DevicePolicyManager manager) {
         ComponentName component = null;
         List<ComponentName> admins = manager.getActiveAdmins();
@@ -208,10 +237,16 @@ public class Dhizuku {
         }
     }
 
+    /**
+     * Get the package name of the Dhizuku server (device/profile owner).
+     */
     public static String getOwnerPackageName() {
         return getOwnerComponent().getPackageName();
     }
 
+    /**
+     * Get the device/profile owner component of the Dhizuku server.
+     */
     public static ComponentName getOwnerComponent() {
         ComponentName component = mOwnerComponent;
         if (component == null) throw new IllegalStateException("owner component haven't been received");
@@ -289,6 +324,39 @@ public class Dhizuku {
         requestPermission(requireContext(), listener);
     }
 
+    /**
+     * Request the permission that can use privileged method.
+     * <p>
+     * The future completes with {@link PackageManager#PERMISSION_GRANTED} or
+     * {@link PackageManager#PERMISSION_DENIED}. As with
+     * {@link #requestPermission(DhizukuRequestPermissionListener)}, a server that does not
+     * answer within 15 seconds counts as denied, so denial is a normal result rather than
+     * an exceptional completion. The future only completes exceptionally when the request
+     * itself cannot be made, for example because {@link #init(Context)} was not called.
+     * <p>
+     * Cancelling the future does not dismiss the permission dialog the server shows.
+     * Dependent stages run on the thread that completes the future, which is the main
+     * thread for the timeout and a binder thread otherwise; use
+     * {@code thenApplyAsync(..., executor)} for heavy work.
+     */
+    public static CompletableFuture<Integer> requestPermissionAsync() {
+        CompletableFuture<Integer> future = new CompletableFuture<>();
+        try {
+            requestPermission(new DhizukuRequestPermissionListener() {
+                /**
+                 * {@inheritDoc}
+                 */
+                @Override
+                public void onRequestPermission(int grantResult) {
+                    future.complete(grantResult);
+                }
+            });
+        } catch (RuntimeException e) {
+            future.completeExceptionally(e);
+        }
+        return future;
+    }
+
     private static void requestPermission(Context context, DhizukuRequestPermissionListener listener) {
         if (listener == null) throw new NullPointerException("listener == null");
 
@@ -303,6 +371,9 @@ public class Dhizuku {
         };
 
         DhizukuRequestPermissionListener wrapper = new DhizukuRequestPermissionListener() {
+            /**
+             * {@inheritDoc}
+             */
             @Override
             public void onRequestPermission(int grantResult) throws RemoteException {
                 if (!finished.compareAndSet(false, true)) return;
@@ -443,6 +514,98 @@ public class Dhizuku {
         }
     }
 
+    private static final Map<ServiceConnection, List<ServiceConnection>> ASYNC_WRAPPERS =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    /**
+     * bind a UserService.
+     * <p>
+     * The future completes with the service binder once connected. When the service
+     * never comes up, it completes exceptionally with a
+     * {@link DhizukuUserServiceException} whose reason is one of the constants in
+     * {@link DhizukuUserServiceError}.
+     * <p>
+     * This overload keeps the binding for the lifetime of the process. Use
+     * {@link #bindUserServiceAsync(DhizukuUserServiceArgs, ServiceConnection, long)}
+     * when the service should be unbindable or its death should be observed.
+     */
+    public static CompletableFuture<IBinder> bindUserServiceAsync(DhizukuUserServiceArgs args) {
+        return bindUserServiceAsync(args, new ServiceConnection() {
+            /**
+             * {@inheritDoc}
+             */
+            @Override
+            public void onServiceConnected(ComponentName name, IBinder service) {
+            }
+
+            /**
+             * {@inheritDoc}
+             */
+            @Override
+            public void onServiceDisconnected(ComponentName name) {
+            }
+        }, DhizukuServiceConnections.DEFAULT_BIND_TIMEOUT_MS);
+    }
+
+    /**
+     * bind a UserService.
+     * <p>
+     * The future completes with the service binder once connected, on the main thread.
+     * When the service never comes up, it completes exceptionally with a
+     * {@link DhizukuUserServiceException} whose reason is one of the constants in
+     * {@link DhizukuUserServiceError}. A server older than api version 10 does not
+     * report start failures, so only the timeout applies there.
+     * <p>
+     * The future is a one-shot result: it does not report the service dying after it
+     * connected. {@code connection} still receives the usual connect and disconnect
+     * callbacks, and {@link #unbindUserService(ServiceConnection)} detaches it as usual.
+     * Cancelling the future does not unbind the service.
+     *
+     * @param args the service to bind.
+     * @param connection notified when the service connects and disconnects.
+     * @param timeoutMs how long to wait for the first connection before completing
+     * exceptionally with {@link DhizukuUserServiceError#TIMEOUT}.
+     * Use a value {@code <= 0} to disable the timeout.
+     */
+    public static CompletableFuture<IBinder> bindUserServiceAsync(DhizukuUserServiceArgs args, ServiceConnection connection, long timeoutMs) {
+        if (connection == null) throw new NullPointerException("connection == null");
+        CompletableFuture<IBinder> future = new CompletableFuture<>();
+        ServiceConnection wrapper = new ServiceConnection() {
+            /**
+             * {@inheritDoc}
+             */
+            @Override
+            public void onServiceConnected(ComponentName name, IBinder service) {
+                future.complete(service);
+                connection.onServiceConnected(name, service);
+            }
+
+            /**
+             * {@inheritDoc}
+             */
+            @Override
+            public void onServiceDisconnected(ComponentName name) {
+                connection.onServiceDisconnected(name);
+            }
+        };
+        synchronized (ASYNC_WRAPPERS) {
+            List<ServiceConnection> wrappers = ASYNC_WRAPPERS.get(connection);
+            if (wrappers == null) {
+                wrappers = new ArrayList<>();
+                ASYNC_WRAPPERS.put(connection, wrappers);
+            }
+            wrappers.add(wrapper);
+        }
+        try {
+            bindUserService(args, wrapper, timeoutMs,
+                    (name, reason, cause) -> future.completeExceptionally(
+                            new DhizukuUserServiceException(name, reason, cause)));
+        } catch (RuntimeException e) {
+            future.completeExceptionally(e);
+        }
+        return future;
+    }
+
     /**
      * unbind a UserService.
      *
@@ -464,14 +627,39 @@ public class Dhizuku {
      */
     public static boolean unbindUserService(ServiceConnection connection, boolean releaseServer) {
         try {
-            DhizukuServiceConnections.unbind(requireServer(), connection, releaseServer);
+            IDhizuku server = requireServer();
+            List<ServiceConnection> wrappers;
+            synchronized (ASYNC_WRAPPERS) {
+                wrappers = ASYNC_WRAPPERS.remove(connection);
+            }
+            if (wrappers == null) {
+                DhizukuServiceConnections.unbind(server, connection, releaseServer);
+            } else {
+                for (ServiceConnection wrapper : wrappers) {
+                    DhizukuServiceConnections.unbind(server, wrapper, releaseServer);
+                }
+            }
             return true;
         } catch (RemoteException e) {
             throw new RuntimeException(e);
         }
     }
 
+    private static void requireDelegatedScopesSupported() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O)
+            throw new UnsupportedOperationException(
+                    "delegated scopes require Android 8.0 or newer");
+    }
+
+    /**
+     * Get the delegated scopes granted to this application.
+     * <p>
+     * Requires Android 8.0 (API 26) or later.
+     */
+    @SuppressLint("UseRequiresApi")
+    @TargetApi(Build.VERSION_CODES.O)
     public static String[] getDelegatedScopes() {
+        requireDelegatedScopesSupported();
         try {
             return requireServer().getDelegatedScopes(requireContext().getPackageName());
         } catch (RemoteException e) {
@@ -479,7 +667,15 @@ public class Dhizuku {
         }
     }
 
+    /**
+     * Set the delegated scopes granted to this application.
+     * <p>
+     * Requires Android 8.0 (API 26) or later.
+     */
+    @SuppressLint("UseRequiresApi")
+    @TargetApi(Build.VERSION_CODES.O)
     public static void setDelegatedScopes(String[] scopes) {
+        requireDelegatedScopesSupported();
         try {
             requireServer().setDelegatedScopes(requireContext().getPackageName(), scopes);
         } catch (RemoteException e) {
@@ -515,6 +711,197 @@ public class Dhizuku {
         requireServerVersion(MIN_SERVER_VERSION_LOCK_TASK_LISTENER, "removeLockTaskModeListener");
         try {
             requireServer().removeLockTaskModeListener(listener);
+        } catch (RemoteException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * The first server api version that ships the bugreport and security log APIs.
+     */
+    private static final int MIN_SERVER_VERSION_BUGREPORT_SECURITY_LOG = 13;
+
+    /**
+     * Request a bugreport.
+     * <p>
+     * The result is delivered to the {@link DhizukuBugreportListener}s registered by
+     * your application. Register one first, or use {@link #requestBugreportAsync()}.
+     * Bugreports contain sensitive logs, so this requires the bugreport permission
+     * to be enabled for your application in Dhizuku, on top of the usual permission.
+     * <p>
+     * On a device with secondary users or profiles that are not affiliated with the
+     * device owner, the request throws {@link SecurityException}.
+     *
+     * @return true when the request was accepted, false when a bugreport is already
+     * being collected.
+     */
+    public static boolean requestBugreport() {
+        requireServerVersion(MIN_SERVER_VERSION_BUGREPORT_SECURITY_LOG, "requestBugreport");
+        try {
+            return requireServer().requestBugreport();
+        } catch (RemoteException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * Register a listener that receives the result of {@link #requestBugreport()}.
+     *
+     * @see #removeBugreportListener(DhizukuBugreportListener)
+     */
+    public static void addBugreportListener(DhizukuBugreportListener listener) {
+        requireServerVersion(MIN_SERVER_VERSION_BUGREPORT_SECURITY_LOG, "addBugreportListener");
+        try {
+            requireServer().addBugreportListener(listener);
+        } catch (RemoteException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * Unregister a listener registered by {@link #addBugreportListener(DhizukuBugreportListener)}.
+     */
+    public static void removeBugreportListener(DhizukuBugreportListener listener) {
+        requireServerVersion(MIN_SERVER_VERSION_BUGREPORT_SECURITY_LOG, "removeBugreportListener");
+        try {
+            requireServer().removeBugreportListener(listener);
+        } catch (RemoteException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * Request a bugreport.
+     * <p>
+     * The future completes with the shared bugreport, or exceptionally with a
+     * {@link DhizukuBugreportException} when collection fails or the user declines
+     * to share it. It also completes exceptionally when a bugreport is already being
+     * collected. Collecting a bugreport can take minutes, so there is no timeout.
+     * Cancelling the future does not cancel the collection.
+     *
+     * @see #requestBugreport()
+     */
+    public static CompletableFuture<DhizukuBugreport> requestBugreportAsync() {
+        CompletableFuture<DhizukuBugreport> future = new CompletableFuture<>();
+        DhizukuBugreportListener listener = new DhizukuBugreportListener() {
+            /**
+             * {@inheritDoc}
+             */
+            @Override
+            public void onBugreportShared(String hash, android.os.ParcelFileDescriptor fd) {
+                removeBugreportListener(this);
+                future.complete(new DhizukuBugreport(hash, fd));
+            }
+
+            /**
+             * {@inheritDoc}
+             */
+            @Override
+            public void onBugreportFailed(int reason) {
+                removeBugreportListener(this);
+                future.completeExceptionally(new DhizukuBugreportException(reason));
+            }
+
+            /**
+             * {@inheritDoc}
+             */
+            @Override
+            public void onBugreportSharingDeclined() {
+                removeBugreportListener(this);
+                future.completeExceptionally(new DhizukuBugreportException(true));
+            }
+        };
+        try {
+            addBugreportListener(listener);
+            if (!requestBugreport()) {
+                removeBugreportListener(listener);
+                future.completeExceptionally(new IllegalStateException(
+                        "a bugreport is already being collected"));
+            }
+        } catch (RuntimeException e) {
+            try {
+                removeBugreportListener(listener);
+            } catch (RuntimeException ignored) {
+            }
+            future.completeExceptionally(e);
+        }
+        return future;
+    }
+
+    /**
+     * Enable or disable security logging.
+     * <p>
+     * Logging is shared by the whole device: it stays enabled while at least one
+     * application has requested it, and is disabled when the last one turns it off
+     * or dies. Events are pushed to {@link DhizukuSecurityLogListener}s; register
+     * one to receive them. Security logs contain sensitive information, so this
+     * requires the security logging permission to be enabled for your application
+     * in Dhizuku, on top of the usual permission.
+     */
+    public static void setSecurityLoggingEnabled(boolean enabled) {
+        requireServerVersion(MIN_SERVER_VERSION_BUGREPORT_SECURITY_LOG, "setSecurityLoggingEnabled");
+        try {
+            requireServer().setSecurityLoggingEnabled(enabled);
+        } catch (RemoteException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * @return whether security logging is currently enabled on the device,
+     * by any application.
+     */
+    public static boolean isSecurityLoggingEnabled() {
+        requireServerVersion(MIN_SERVER_VERSION_BUGREPORT_SECURITY_LOG, "isSecurityLoggingEnabled");
+        try {
+            return requireServer().isSecurityLoggingEnabled();
+        } catch (RemoteException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * Register a listener that receives security log events.
+     *
+     * @see #removeSecurityLogListener(DhizukuSecurityLogListener)
+     * @see #setSecurityLoggingEnabled(boolean)
+     */
+    public static void addSecurityLogListener(DhizukuSecurityLogListener listener) {
+        requireServerVersion(MIN_SERVER_VERSION_BUGREPORT_SECURITY_LOG, "addSecurityLogListener");
+        try {
+            requireServer().addSecurityLogListener(listener);
+        } catch (RemoteException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * Unregister a listener registered by {@link #addSecurityLogListener(DhizukuSecurityLogListener)}.
+     */
+    public static void removeSecurityLogListener(DhizukuSecurityLogListener listener) {
+        requireServerVersion(MIN_SERVER_VERSION_BUGREPORT_SECURITY_LOG, "removeSecurityLogListener");
+        try {
+            requireServer().removeSecurityLogListener(listener);
+        } catch (RemoteException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * Retrieve the security logs from before the last reboot.
+     * <p>
+     * Unlike the pushed batches, this does not consume anything and can be called
+     * repeatedly. Requires the same permission as
+     * {@link #setSecurityLoggingEnabled(boolean)}.
+     *
+     * @return the pre-reboot events, or an empty list when there are none.
+     */
+    public static List<SecurityLog.SecurityEvent> retrievePreRebootSecurityLogs() {
+        requireServerVersion(MIN_SERVER_VERSION_BUGREPORT_SECURITY_LOG, "retrievePreRebootSecurityLogs");
+        try {
+            Bundle bundle = requireServer().retrievePreRebootSecurityLogs();
+            List<SecurityLog.SecurityEvent> events = DhizukuSecurityLogListener.unpack(bundle);
+            return events != null ? events : Collections.emptyList();
         } catch (RemoteException e) {
             throw new RuntimeException(e);
         }

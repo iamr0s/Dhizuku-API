@@ -13,6 +13,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+/**
+ * Server side of a remote process.
+ */
 public class RemoteProcess extends IDhizukuRemoteProcess.Stub {
     private static final String TAG = "DhizukuRemoteProcess";
 
@@ -24,10 +27,16 @@ public class RemoteProcess extends IDhizukuRemoteProcess.Stub {
 
     private ParcelFileDescriptor mErr;
 
+    /**
+     * Wrap {@code process} for remote access.
+     */
     public RemoteProcess(Process process) {
         mProcess = process;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public synchronized ParcelFileDescriptor getOutputStream() throws RemoteException {
         if (mOut != null) return mOut;
@@ -35,6 +44,9 @@ public class RemoteProcess extends IDhizukuRemoteProcess.Stub {
         return mOut;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public synchronized ParcelFileDescriptor getInputStream() throws RemoteException {
         if (mIn != null) return mIn;
@@ -42,6 +54,9 @@ public class RemoteProcess extends IDhizukuRemoteProcess.Stub {
         return mIn;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public synchronized ParcelFileDescriptor getErrorStream() throws RemoteException {
         if (mErr != null) return mErr;
@@ -49,16 +64,25 @@ public class RemoteProcess extends IDhizukuRemoteProcess.Stub {
         return mErr;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public int exitValue() throws RemoteException {
         return mProcess.exitValue();
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public void destroy() throws RemoteException {
         mProcess.destroy();
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public boolean alive() throws RemoteException {
         try {
@@ -69,6 +93,9 @@ public class RemoteProcess extends IDhizukuRemoteProcess.Stub {
         }
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public int waitFor() throws RemoteException {
         try {
@@ -78,6 +105,9 @@ public class RemoteProcess extends IDhizukuRemoteProcess.Stub {
         }
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public boolean waitForTimeout(long timeout, String unitName) throws RemoteException {
         TimeUnit unit = TimeUnit.valueOf(unitName);
@@ -102,6 +132,9 @@ public class RemoteProcess extends IDhizukuRemoteProcess.Stub {
         return false;
     }
 
+    /**
+     * Wrap an input stream as a parcelable file descriptor.
+     */
     public static ParcelFileDescriptor parcelable(InputStream stream) {
         try {
             ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
@@ -112,6 +145,9 @@ public class RemoteProcess extends IDhizukuRemoteProcess.Stub {
         }
     }
 
+    /**
+     * Wrap an output stream as a parcelable file descriptor.
+     */
     public static ParcelFileDescriptor parcelable(OutputStream stream) {
         try {
             ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
@@ -128,6 +164,9 @@ public class RemoteProcess extends IDhizukuRemoteProcess.Stub {
         return thread;
     });
 
+    /**
+     * Copy all bytes from {@code in} to {@code out}.
+     */
     public static void transfer(InputStream in, OutputStream out) {
         TRANSFER_EXECUTOR.execute(() -> {
             byte[] buf = new byte[8 * 1024];

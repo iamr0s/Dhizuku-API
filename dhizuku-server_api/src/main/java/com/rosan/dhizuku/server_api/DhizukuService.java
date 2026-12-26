@@ -13,7 +13,10 @@ import android.os.Parcel;
 import android.os.RemoteException;
 import android.util.Log;
 
+
 import com.rosan.dhizuku.aidl.IDhizuku;
+import com.rosan.dhizuku.aidl.IDhizukuBugreportListener;
+import com.rosan.dhizuku.aidl.IDhizukuSecurityLogListener;
 import com.rosan.dhizuku.aidl.IDhizukuClient;
 import com.rosan.dhizuku.aidl.IDhizukuLockTaskModeListener;
 import com.rosan.dhizuku.aidl.IDhizukuRemoteProcess;
@@ -26,6 +29,10 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 
+/**
+ * Server side of the Dhizuku API.
+ * Subclass it and implement {@link #checkCallingPermission}.
+ */
 public abstract class DhizukuService extends IDhizuku.Stub {
     private static final String TAG = "DhizukuService";
 
@@ -40,6 +47,9 @@ public abstract class DhizukuService extends IDhizuku.Stub {
     /** Remote processes handed out to the current client, guarded by itself. */
     private final List<RemoteProcess> mProcesses = new ArrayList<>();
 
+    /**
+     * Create a service for {@code client}, acting as device admin {@code admin}.
+     */
     public DhizukuService(Context context, ComponentName admin, IDhizukuClient client) {
         mContext = context;
         mManager = (DevicePolicyManager) context.getSystemService(Context.DEVICE_POLICY_SERVICE);
@@ -67,6 +77,9 @@ public abstract class DhizukuService extends IDhizuku.Stub {
         }
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public int getVersionCode() {
         return Variables.SERVICE_VERSION_CODE;
@@ -97,6 +110,9 @@ public abstract class DhizukuService extends IDhizuku.Stub {
         }
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public boolean isPermissionGranted() {
         try {
             enforceCallingPermission(null);
@@ -106,8 +122,14 @@ public abstract class DhizukuService extends IDhizuku.Stub {
         }
     }
 
+    /**
+     * Whether the calling application may use {@code func}.
+     */
     public abstract boolean checkCallingPermission(String func, int callingUid, int callingPid);
 
+    /**
+     * Throw {@link SecurityException} unless the caller may use {@code func}.
+     */
     public final void enforceCallingPermission(String func) {
         int callingUid = Binder.getCallingUid();
         int callingPid = Binder.getCallingPid();
@@ -121,12 +143,18 @@ public abstract class DhizukuService extends IDhizuku.Stub {
                 + callingPid + ", uid=" + callingUid);
     }
 
+    /**
+     * Handle a remote binder transaction. Override to customize.
+     */
     public boolean onRemoteTransact(IBinder binder, int code, Parcel data, Parcel reply, int flags) {
         enforceCallingPermission("remote_transact");
         if (binder == null || data == null) return false;
         return DhizukuProcess.get().remoteTransact(binder, code, data, reply, flags);
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
         if (code == DhizukuVariables.TRANSACT_CODE_REMOTE_BINDER) {
@@ -145,6 +173,9 @@ public abstract class DhizukuService extends IDhizuku.Stub {
         return super.onTransact(code, data, reply, flags);
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public IDhizukuRemoteProcess remoteProcess(String[] cmd, String[] env, String dir) throws RemoteException {
         enforceCallingPermission("remote_process");
@@ -168,6 +199,9 @@ public abstract class DhizukuService extends IDhizuku.Stub {
         return process;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public void bindUserService(IDhizukuUserServiceConnection connection, Bundle bundle) throws RemoteException {
         enforceCallingPermission("bind_user_service");
@@ -179,6 +213,9 @@ public abstract class DhizukuService extends IDhizuku.Stub {
         UserServiceConnections.bind(uid, pid, getClientVersionCode(), args, connection);
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public void unbindUserService(Bundle bundle) throws RemoteException {
         enforceCallingPermission("unbind_user_service");
@@ -190,6 +227,9 @@ public abstract class DhizukuService extends IDhizuku.Stub {
         UserServiceConnections.unbind(uid, pid, args);
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public void unbindUserServiceByConnection(IDhizukuUserServiceConnection connection, Bundle bundle) throws RemoteException {
         enforceCallingPermission("unbind_user_service");
@@ -220,33 +260,135 @@ public abstract class DhizukuService extends IDhizuku.Stub {
                     + " does not belong to uid " + callingUid);
     }
 
+    private static void requireDelegatedScopesSupported() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O)
+            throw new UnsupportedOperationException(
+                    "delegated scopes require Android 8.0 or newer");
+    }
+
     @SuppressLint("UseRequiresApi")
     @TargetApi(Build.VERSION_CODES.O)
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public String[] getDelegatedScopes(String packageName) throws RemoteException {
         enforceCallingPermission("get_delegated_scopes");
+        requireDelegatedScopesSupported();
         enforcePackageBelongsToCaller(packageName);
         return mManager.getDelegatedScopes(mAdmin, packageName).toArray(new String[0]);
     }
 
     @SuppressLint("UseRequiresApi")
     @TargetApi(Build.VERSION_CODES.O)
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public void setDelegatedScopes(String packageName, String[] scopes) throws RemoteException {
         enforceCallingPermission("set_delegated_scopes");
+        requireDelegatedScopesSupported();
         enforcePackageBelongsToCaller(packageName);
         mManager.setDelegatedScopes(mAdmin, packageName, Arrays.asList(scopes == null ? new String[0] : scopes));
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public void addLockTaskModeListener(IDhizukuLockTaskModeListener listener) throws RemoteException {
         enforceCallingPermission("lock_task_mode_listener");
         LockTaskModeListeners.add(listener);
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public void removeLockTaskModeListener(IDhizukuLockTaskModeListener listener) throws RemoteException {
         enforceCallingPermission("lock_task_mode_listener");
         LockTaskModeListeners.remove(listener);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public boolean requestBugreport() throws RemoteException {
+        enforceCallingPermission("bugreport");
+        int uid = Binder.getCallingUid();
+        BugreportListeners.setPendingUid(uid);
+        boolean accepted;
+        try {
+            accepted = mManager.requestBugreport(mAdmin);
+        } catch (RuntimeException e) {
+            BugreportListeners.clearPendingUid(uid);
+            throw e;
+        }
+        if (!accepted) BugreportListeners.clearPendingUid(uid);
+        return accepted;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public void addBugreportListener(IDhizukuBugreportListener listener) throws RemoteException {
+        enforceCallingPermission("bugreport");
+        BugreportListeners.add(Binder.getCallingUid(), listener);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public void removeBugreportListener(IDhizukuBugreportListener listener) throws RemoteException {
+        enforceCallingPermission("bugreport");
+        BugreportListeners.remove(listener);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public void setSecurityLoggingEnabled(boolean enabled) throws RemoteException {
+        enforceCallingPermission("security_logging");
+        SecurityLogging.setEnabled(mContext, mAdmin, Binder.getCallingUid(), enabled);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public boolean isSecurityLoggingEnabled() throws RemoteException {
+        enforceCallingPermission("security_logging");
+        return mManager.isSecurityLoggingEnabled(mAdmin);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public void addSecurityLogListener(IDhizukuSecurityLogListener listener) throws RemoteException {
+        enforceCallingPermission("security_logging");
+        SecurityLogging.addListener(mContext, mAdmin, Binder.getCallingUid(), listener);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public void removeSecurityLogListener(IDhizukuSecurityLogListener listener) throws RemoteException {
+        enforceCallingPermission("security_logging");
+        SecurityLogging.removeListener(listener);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public Bundle retrievePreRebootSecurityLogs() throws RemoteException {
+        enforceCallingPermission("security_logging");
+        return SecurityLogging.pack(mManager.retrievePreRebootSecurityLogs(mAdmin));
     }
 }

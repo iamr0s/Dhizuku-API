@@ -18,10 +18,12 @@ android {
 
     defaultConfig {
         minSdk = rootProject.MIN_SDK
+        manifestPlaceholders = [dhizuku: rootProject.SERVER_PACKAGE_NAME]
         targetSdk = rootProject.TARGET_SDK
 
         consumerProguardFiles 'consumer-rules.pro'
 
+        buildConfigField 'String', 'SERVER_PACKAGE_NAME', "\"${rootProject.SERVER_PACKAGE_NAME}\""
         buildConfigField 'int', 'CLIENT_VERSION_CODE', "${rootProject.CLIENT_API_VERSION_CODE}"
         buildConfigField 'String', 'CLIENT_VERSION_NAME', "\"${rootProject.CLIENT_API_VERSION_NAME}\""
         buildConfigField 'int', 'SERVER_VERSION_CODE', "${rootProject.SERVER_API_VERSION_CODE}"

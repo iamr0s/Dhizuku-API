@@ -33,6 +33,9 @@ public final class DhizukuUserServiceError {
     private DhizukuUserServiceError() {
     }
 
+    /**
+     * Get the name of a failure reason constant.
+     */
     public static String toString(int reason) {
         switch (reason) {
             case TIMEOUT:

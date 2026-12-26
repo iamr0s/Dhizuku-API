@@ -7,6 +7,9 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
+/**
+ * Registry of user service connections held by the server.
+ */
 public final class UserServiceConnections {
     static final Map<String, UserServiceConnection> CACHE = Collections.synchronizedMap(new HashMap<>());
 

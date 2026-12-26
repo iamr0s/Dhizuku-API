@@ -2,6 +2,9 @@ package com.rosan.dhizuku.api;
 
 import com.rosan.dhizuku.aidl.IDhizukuLockTaskModeListener;
 
+/**
+ * Listener for lock task mode changes.
+ */
 public abstract class DhizukuLockTaskModeListener extends IDhizukuLockTaskModeListener.Stub {
     /**
      * Called when the device enters or exits lock task mode.

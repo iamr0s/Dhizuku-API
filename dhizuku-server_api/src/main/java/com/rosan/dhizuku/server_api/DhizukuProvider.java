@@ -15,41 +15,69 @@ import com.rosan.dhizuku.shared.DhizukuVariables;
 import java.util.HashMap;
 import java.util.Map;
 
+/**
+ * Content provider that hands the server binder to clients.
+ * Subclass it and implement {@link #onCreateService}.
+ */
 public abstract class DhizukuProvider extends ContentProvider {
     private final Map<String, DhizukuService> mServices = new HashMap<>();
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public boolean onCreate() {
         return true;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
         return null;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public String getType(Uri uri) {
         return null;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public Uri insert(Uri uri, ContentValues values) {
         return null;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public int delete(Uri uri, String selection, String[] selectionArgs) {
         return 0;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
         return 0;
     }
 
+    /**
+     * Create the service for the connecting client.
+     */
     public abstract DhizukuService onCreateService(IDhizukuClient client);
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public Bundle call(String method, String arg, Bundle extras) {
         if (!DhizukuVariables.PROVIDER_METHOD_CLIENT.equals(method)

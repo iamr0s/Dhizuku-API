@@ -12,15 +12,24 @@ import java.lang.reflect.InvocationTargetException;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
+/**
+ * Manages user service processes on the server side.
+ */
 public class UserService extends IUserServiceManager.Stub {
     private final Context mContext;
 
     private final ConcurrentHashMap<String, IBinder> map = new ConcurrentHashMap<>();
 
+    /**
+     * Create a manager using {@code context}.
+     */
     public UserService(Context context) {
         mContext = context;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public void quit() throws RemoteException {
         for (IBinder service : map.values()) {
@@ -33,6 +42,9 @@ public class UserService extends IUserServiceManager.Stub {
     }
 
     @Override
+    /**
+     * Start the user service {@code component} and return its binder.
+     */
     public synchronized IBinder startService(ComponentName component) {
         String key = component.flattenToShortString();
         IBinder service = map.get(key);

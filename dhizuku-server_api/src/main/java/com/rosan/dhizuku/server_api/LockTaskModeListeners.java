@@ -62,10 +62,16 @@ public final class LockTaskModeListeners {
     private LockTaskModeListeners() {
     }
 
+    /**
+     * Set the callback notified when the listener count changes.
+     */
     public static void setListenerCountCallback(ListenerCountCallback callback) {
         sCountCallback = callback;
     }
 
+    /**
+     * Get the number of registered listeners.
+     */
     public static int getListenerCount() {
         synchronized (LOCK) {
             return LISTENERS.size();

@@ -165,3 +165,93 @@ DhizukuLockTaskModeListener listener = new DhizukuLockTaskModeListener() {
 Dhizuku.addLockTaskModeListener(listener);
 Dhizuku.removeLockTaskModeListener(listener);
 ```
+
+### CompletableFuture
+
+The callback APIs above also have `CompletableFuture` variants.  
+These are client-side only and work with older servers.
+
+```java
+Dhizuku.requestPermissionAsync().thenAccept(grantResult -> {
+    if (grantResult == PackageManager.PERMISSION_GRANTED) {
+        // do success code
+    }
+});
+
+Dhizuku.bindUserServiceAsync(args, connection, 15_000)
+        .thenAccept(service -> {
+            IMyService remote = IMyService.Stub.asInterface(service);
+        })
+        .exceptionally(e -> {
+            if (e.getCause() instanceof DhizukuUserServiceException) {
+                int reason = ((DhizukuUserServiceException) e.getCause()).getReason();
+                // one of the constants in DhizukuUserServiceError
+            }
+            return null;
+        });
+
+process.onExitAsync().thenAccept(exitCode -> {
+    // the remote process exited
+});
+```
+
+`requestPermissionAsync` completes with `PERMISSION_DENIED` on denial and on the 15 second timeout, so denial is a normal result.  
+`bindUserServiceAsync` completes on the main thread and is a one-shot result: the `ServiceConnection` still receives disconnect callbacks, and `unbindUserService(connection)` detaches it as usual.  
+Cancelling a future does not dismiss the permission dialog, unbind the service, or stop the remote process.  
+Dependent stages run on the completing thread, so use `thenApplyAsync(..., executor)` for heavy work instead of relying on the common pool.
+
+### Bugreport
+
+Bugreport callbacks are only delivered to the device owner, so Dhizuku forwards the result to your app.  
+Requires server api version 13 or newer, and the `com.rosan.dhizuku.permission.BUGREPORT` runtime permission (separate from the general permission, because bugreports contain sensitive logs).  
+Declare it with `uses-permission` and request it at runtime before calling.
+
+```java
+Dhizuku.requestBugreportAsync().thenAccept(bugreport -> {
+    String hash = bugreport.getHash();
+    try (ParcelFileDescriptor fd = bugreport.getFileDescriptor()) {
+        // read the bugreport file
+    } catch (IOException e) {
+    }
+}).exceptionally(e -> {
+    if (e.getCause() instanceof DhizukuBugreportException) {
+        // collection failed, or the user declined to share it
+    }
+    return null;
+});
+```
+
+A listener form (`addBugreportListener` + `requestBugreport`) is also available.  
+Results are delivered only to the app that requested the bugreport.
+
+### Security Logging
+
+Security logs are retrieved by the server and pushed to registered listeners, because retrieving them consumes the batch.  
+Requires server api version 13 or newer, and the `com.rosan.dhizuku.permission.SECURITY_LOG` runtime permission.  
+Declare it with `uses-permission` and request it at runtime before calling.
+
+```java
+Dhizuku.addSecurityLogListener(new DhizukuSecurityLogListener() {
+    @Override
+    public void onSecurityLogsAvailable(List<SecurityLog.SecurityEvent> events) {
+        // a batch of events; large batches arrive in several calls
+    }
+});
+Dhizuku.setSecurityLoggingEnabled(true);
+```
+
+Logging is shared by the whole device and reference counted: it stays enabled while at least one app has requested it.  
+`retrievePreRebootSecurityLogs()` returns the logs from before the last reboot without consuming anything.
+
+### Direct Boot
+
+Dhizuku works before the user unlocks the device after a reboot.  
+The server starts on `LOCKED_BOOT_COMPLETED`, and its settings and permission records live in device-protected storage, so obtaining the binder with `init(context)` and calling privileged APIs as an already-approved app works in direct boot mode.
+
+Two limits apply in that state: the permission request dialog can only be shown after unlock, so request permission beforehand; and a UserService runs inside your own app process, so your app must be `directBootAware` for it to start before unlock.
+
+## Server package name
+
+The server package is `com.rosan.dhizuku`, and the library manifest already declares its permissions and queries.  
+To use a server built with a different package name, declare that package's `uses-permission` and `queries` entries in your own manifest, following the same naming (`<package>.permission.BUGREPORT`, `<package>.dhizuku_server.provider`, and so on).  
+At runtime, `Dhizuku.getDhizukuComponent(context)` gives the server component and `DhizukuVariables.getPermissionBugreport(packageName)` etc. build the permission names.

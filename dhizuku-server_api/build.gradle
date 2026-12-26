@@ -18,6 +18,7 @@ android {
 
     defaultConfig {
         minSdk = rootProject.MIN_SDK
+        manifestPlaceholders = [dhizuku: rootProject.SERVER_PACKAGE_NAME]
         targetSdk = rootProject.TARGET_SDK
 
         consumerProguardFiles 'consumer-rules.pro'

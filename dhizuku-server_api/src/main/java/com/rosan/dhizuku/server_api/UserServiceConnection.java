@@ -14,6 +14,9 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+/**
+ * A user service connection held by the server.
+ */
 public final class UserServiceConnection {
 
     private static final String TAG = "DhizukuUserService";
